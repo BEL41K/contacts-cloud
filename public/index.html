@@ -14,6 +14,7 @@
 </head>
 <body>
 <h1>Телефонные контакты</h1>
+<p id="online">Подключение...</p>
 
 <form id="form">
   <input type="hidden" id="id">
@@ -96,7 +97,24 @@ async function removeContact(id) {
   load();
 }
 
+// постоянный канал с сервером: он сам присылает сигнал, когда список изменился
+function connect() {
+  const ws = new WebSocket(location.origin.replace("http", "ws") + "/ws");
+  const online = document.getElementById("online");
+  ws.onopen = load;   // после обрыва могли пропустить изменения, поэтому перечитываем список
+  ws.onmessage = e => {
+    const msg = JSON.parse(e.data);
+    if (msg.online) online.textContent = `Сейчас на сайте: ${msg.online}`;
+    if (msg.changed) load();
+  };
+  ws.onclose = () => {
+    online.textContent = "Нет связи, переподключаюсь...";
+    setTimeout(connect, 3000);
+  };
+}
+
 load();
+connect();
 </script>
 </body>
 </html>

@@ -1,5 +1,6 @@
 const express = require("express");
 const { DatabaseSync } = require("node:sqlite");
+const { WebSocketServer } = require("ws");
 
 const PORT = process.env.PORT || 8080;
 const db = new DatabaseSync(process.env.DB_FILE || "contacts.db");
@@ -44,6 +45,7 @@ app.post("/api/contacts", (req, res) => {
   const { name, phone, email = "", city = "" } = req.body;
   const result = db.prepare("INSERT INTO contacts (name, phone, email, city) VALUES (?, ?, ?, ?)")
     .run(name, phone, email, city);
+  notifyAll({ changed: true });
   res.status(201).json({ id: Number(result.lastInsertRowid), name, phone, email, city });
 });
 
@@ -62,6 +64,7 @@ app.put("/api/contacts/:id", (req, res) => {
   const result = db.prepare("UPDATE contacts SET name = ?, phone = ?, email = ?, city = ? WHERE id = ?")
     .run(name, phone, email, city, req.params.id);
   if (result.changes === 0) return res.status(404).json({ error: "Контакт не найден" });
+  notifyAll({ changed: true });
   res.json({ id: Number(req.params.id), name, phone, email, city });
 });
 
@@ -69,6 +72,7 @@ app.put("/api/contacts/:id", (req, res) => {
 app.delete("/api/contacts/:id", (req, res) => {
   const result = db.prepare("DELETE FROM contacts WHERE id = ?").run(req.params.id);
   if (result.changes === 0) return res.status(404).json({ error: "Контакт не найден" });
+  notifyAll({ changed: true });
   res.status(204).end();
 });
 
@@ -98,4 +102,28 @@ app.get("/api/weather", async (req, res) => {
   }
 });
 
-app.listen(PORT, () => console.log(`Сервер запущен, порт ${PORT}`));
+const server = app.listen(PORT, () => console.log(`Сервер запущен, порт ${PORT}`));
+
+// WebSocket на том же порту: сервер сам сообщает открытым страницам об изменениях.
+// Сами данные идут через REST, по каналу приходит только сигнал.
+const wss = new WebSocketServer({ server, path: "/ws", maxPayload: 1024 });
+
+function notifyAll(message) {
+  wss.clients.forEach(client => client.send(JSON.stringify(message)));
+}
+const sendOnline = () => notifyAll({ online: wss.clients.size });
+
+wss.on("connection", client => {
+  client.alive = true;
+  client.on("pong", () => { client.alive = true; });
+  client.on("error", () => {});   // обрыв у одного посетителя не должен ронять сервер
+  client.on("close", sendOnline);
+  sendOnline();
+});
+
+// раз в 30 секунд проверяем связь и убираем пропавших, чтобы счётчик был верным
+setInterval(() => wss.clients.forEach(client => {
+  if (!client.alive) return client.terminate();
+  client.alive = false;
+  client.ping();
+}), 30000);
