@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>Телефонные контакты</title>
+<style>
+  body { font-family: Arial, sans-serif; max-width: 1000px; margin: 30px auto; }
+  input { padding: 6px; margin-right: 6px; }
+  button { padding: 6px 12px; cursor: pointer; }
+  table { width: 100%; border-collapse: collapse; margin-top: 20px; }
+  th, td { border: 1px solid #ccc; padding: 8px; text-align: left; }
+  th { background: #eee; }
+</style>
+</head>
+<body>
+<h1>Телефонные контакты</h1>
+
+<form id="form">
+  <input type="hidden" id="id">
+  <input id="name" placeholder="Имя" required>
+  <input id="phone" placeholder="Телефон" required>
+  <input id="email" placeholder="E-mail">
+  <input id="city" placeholder="Город">
+  <button type="submit" id="save">Добавить</button>
+</form>
+
+<table>
+  <thead><tr><th>Имя</th><th>Телефон</th><th>E-mail</th><th>Город</th><th>Погода</th><th></th></tr></thead>
+  <tbody id="list"></tbody>
+</table>
+
+<script>
+const API = "/api/contacts";
+let contacts = [];
+
+// страница доступна из интернета, поэтому HTML из полей не выполняем, а показываем как текст
+const esc = s => String(s).replace(/[&<>"']/g, ch => `&#${ch.charCodeAt(0)};`);
+
+// загрузить и показать все контакты
+async function load() {
+  contacts = await (await fetch(API)).json();
+  document.getElementById("list").innerHTML = contacts.map(c => `
+    <tr>
+      <td>${esc(c.name)}</td><td>${esc(c.phone)}</td><td>${esc(c.email)}</td>
+      <td>${esc(c.city)}</td><td id="w${c.id}">${c.city ? "..." : "–"}</td>
+      <td>
+        <button onclick="edit(${c.id})">Изменить</button>
+        <button onclick="removeContact(${c.id})">Удалить</button>
+      </td>
+    </tr>`).join("");
+  contacts.filter(c => c.city).forEach(showWeather);
+}
+
+// погоду спрашиваем у СВОЕГО сервера, а он пробрасывает запрос в OpenWeatherMap
+async function showWeather(c) {
+  const res = await fetch(`/api/weather?city=${encodeURIComponent(c.city)}`);
+  const w = await res.json();
+  const cell = document.getElementById(`w${c.id}`);
+  if (cell) cell.textContent = res.ok ? `${w.temp} °C, ${w.description}` : w.error;
+}
+
+// добавить новый или сохранить изменённый контакт
+document.getElementById("form").onsubmit = async (e) => {
+  e.preventDefault();
+  const id = document.getElementById("id").value;
+  const contact = {
+    name: document.getElementById("name").value,
+    phone: document.getElementById("phone").value,
+    email: document.getElementById("email").value,
+    city: document.getElementById("city").value,
+  };
+  await fetch(id ? `${API}/${id}` : API, {
+    method: id ? "PUT" : "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(contact),
+  });
+  e.target.reset();
+  document.getElementById("id").value = "";
+  document.getElementById("save").textContent = "Добавить";
+  load();
+};
+
+// заполнить форму данными контакта для редактирования
+function edit(id) {
+  const c = contacts.find(x => x.id === id);
+  document.getElementById("id").value = c.id;
+  document.getElementById("name").value = c.name;
+  document.getElementById("phone").value = c.phone;
+  document.getElementById("email").value = c.email;
+  document.getElementById("city").value = c.city;
+  document.getElementById("save").textContent = "Сохранить";
+}
+
+async function removeContact(id) {
+  await fetch(`${API}/${id}`, { method: "DELETE" });
+  load();
+}
+
+load();
+</script>
+</body>
+</html>
